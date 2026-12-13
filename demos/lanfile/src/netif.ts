@@ -11,6 +11,7 @@ import * as os from 'os'
 import * as sock from 'sock'
 import { bind } from 'quickwin/lib/ffi/bind.js'
 import { PtrArrayBuffer } from 'quickwin/lib/ffi/ctype.js'
+import { makeSockaddr, decodeSockaddr, allocSockaddrStorage } from 'quickwin/lib/sockaddr.js'
 
 // IP_ADAPTER_INFO 内我们需要的偏移/尺寸（x64 / ia32；字段对齐按自然边界）：
 //   IpAddressList 在结构内偏移  x64=440  ia32=428
@@ -27,10 +28,15 @@ const GetAdaptersInfo = bind('iphlpapi.dll', 'GetAdaptersInfo', '<>ptr <>ptr -> 
 export function primaryByRoute(): string | null {
     let s: NonNullable<ReturnType<typeof sock.socket>> | null = null
     try {
-        s = sock.socket()
+        // 3.8.0 起 sock 是 sockaddr 指针+len 直传：makeSockaddr 拼地址，connect/getsockname
+        // 用 .ptr/.len。sa 需保持作用域（keep 保活，防 GC 悬垂——XP 挂死根因）。
+        const sa = makeSockaddr('8.8.8.8', 53)
+        s = sock.socket(sa.family)                 // AF_INET
         if (s === null || s < 0) return null
-        if (sock.connect(s, '8.8.8.8', 53) !== 0) return null
-        const local = sock.getsockname(s)
+        if (sock.connect(s, sa.ptr, sa.len) !== 0) return null
+        const out = allocSockaddrStorage()         // sockaddr_storage 128B + len 槽（初值 128）
+        if (sock.getsockname(s, out.storage.ptr, out.len.ptr) !== 0) return null
+        const local = decodeSockaddr(out.storage.slice(0, out.actual()))
         if (local && local.addr && local.addr !== '0.0.0.0') return local.addr
         return null
     } catch {

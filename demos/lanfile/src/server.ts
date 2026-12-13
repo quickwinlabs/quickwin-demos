@@ -64,8 +64,9 @@ function listFragment(): string {
     const items = shares.all()
     const lis = items.map((e) =>
         '<li><label><input type="checkbox" class="dl" data-id="' + e.id
-        + '" data-rel="' + esc(e.rel) + '"></label>'
-        + '<a href="/f/' + e.id + '">' + esc(e.rel) + '</a><span>' + fmtSize(e.size) + '</span></li>'
+        + '" data-rel="' + esc(e.rel) + '" data-size="' + e.size + '"></label>'
+        + '<a href="/f/' + e.id + '" data-rel="' + esc(e.rel) + '" data-size="' + e.size + '">'
+        + esc(e.rel) + '</a><span>' + fmtSize(e.size) + '</span></li>'
     ).join('')
     if (items.length === 0) {
         return '<p class="empty">电脑端还没有共享文件——但你现在就可以往下面传。</p>'
@@ -110,6 +111,8 @@ li input[type=checkbox]{margin-right:4px;vertical-align:middle}
 .tbox{white-space:pre-wrap;word-break:break-word;background:#f7f7f8;border:1px solid #eee;border-radius:8px;padding:10px;min-height:40px;max-height:180px;overflow:auto;font-size:14px;line-height:1.5}
 .tbox .empty{padding:0;text-align:left}
 textarea{width:100%;box-sizing:border-box;margin:8px 0 0;padding:8px;border:1px solid #ccc;border-radius:8px;font:inherit;resize:vertical}
+.set{display:flex;align-items:center;gap:8px;font-size:14px;color:#333;cursor:pointer}
+.set input[type=checkbox]{width:16px;height:16px;accent-color:#2563eb}
 </style>
 </head>
 <body>
@@ -137,6 +140,9 @@ textarea{width:100%;box-sizing:border-box;margin:8px 0 0;padding:8px;border:1px 
 <div class="card">
   <b>从电脑接收</b>
   <div id="files">${listFragment()}</div>
+</div>
+<div class="card">
+  <label class="set"><input type="checkbox" id="beepSet"> 当收到文字/文件时播放提示声</label>
 </div>
 <script>
 var fp = document.getElementById('fpick')
@@ -176,8 +182,10 @@ btn.onclick = function () {
   }
   next()
 }
-// 接收提示音：电脑端文件下载完成时「叮」一声（Web Audio，1 秒合并）。
-// 单个文件点链接 / 批量「下载选中」都走 <a href="/f/...">，委托监听即可。
+// 接收提示音：收到文字/文件时「叮」一声（Web Audio，1 秒合并）。
+// 由「当收到文字/文件时播放提示声」开关控制（默认关，存 localStorage）。
+var beepOn = false
+try { beepOn = localStorage.getItem('lanfile_beep') === '1' } catch (e) { /* 无 localStorage 忽略 */ }
 var actx = null, lastBeep = 0
 function beep() {
   var now = Date.now()
@@ -193,10 +201,35 @@ function beep() {
     o.stop(actx.currentTime + 0.15)
   } catch (e) { /* 无音频环境（如静音浏览器）忽略 */ }
 }
+function beepIfOn() { if (beepOn) beep() }
+// 文件下载：≤64MB fetch 化（blob 保存）以精确感知「收到」→ 完成后提示；
+// 更大文件走原生 <a> 下载（无法感知完成，不提示，避免误报「下载选中」）。
+var DL_FETCH_MAX = 64 * 1024 * 1024
+function dlFile(a) {
+  var rel = a.getAttribute('data-rel') || ''
+  var size = parseInt(a.getAttribute('data-size') || '0', 10) || 0
+  if (size > DL_FETCH_MAX) {
+    var d = document.createElement('a')
+    d.href = a.href; d.download = rel
+    document.body.appendChild(d); d.click(); d.remove()
+    return
+  }
+  fetch(a.href)
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob() })
+    .then(function (blob) {
+      var url = URL.createObjectURL(blob)
+      var d = document.createElement('a')
+      d.href = url; d.download = rel
+      document.body.appendChild(d); d.click(); d.remove()
+      setTimeout(function () { URL.revokeObjectURL(url) }, 4000)
+      beepIfOn()   // 下载完成（收到）时提示
+    })
+    .catch(function () { /* 下载失败：静默（列表仍在，可重试） */ })
+}
 document.addEventListener('click', function (ev) {
   var t = ev.target
   var a = t && t.closest ? t.closest('a[href^="/f/"]') : null
-  if (a) beep()
+  if (a) { ev.preventDefault(); dlFile(a) }
 })
 // 批量下载：勾选 → 逐个 <a download> 触发（浏览器询问"允许下载多个文件"）
 var boxes = [], selAll = null, dlSel = null
@@ -219,10 +252,9 @@ function bindList() {
     boxes.filter(function (b) { return b.checked }).forEach(function (b) {
       var a = document.createElement('a')
       a.href = '/f/' + b.getAttribute('data-id')
-      a.download = b.getAttribute('data-rel') || ''
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
+      a.setAttribute('data-rel', b.getAttribute('data-rel') || '')
+      a.setAttribute('data-size', b.getAttribute('data-size') || '0')
+      dlFile(a)
     })
   }
   refreshSel()
@@ -259,7 +291,7 @@ function pollText() {
   if (document.hidden) return
   fetch('t?since=' + tts, { cache: 'no-store' })
     .then(function (r) { return r.status === 204 ? null : r.json() })
-    .then(function (j) { if (j) applyText(j) })
+    .then(function (j) { if (j) { applyText(j); beepIfOn() } })
     .catch(function () { /* 网络抖动忽略 */ })
 }
 // 文件列表自动刷新：桌面端增删共享文件后，手机页不用手动刷新
@@ -321,6 +353,15 @@ function fallbackCopy(t) {
   document.body.removeChild(ta)
   if (ok) flash('已复制')
   else tstatus.textContent = '复制失败，请长按选择'
+}
+// 提示声开关：默认关，勾选存 localStorage（后续打开保持）
+var beepSet = document.getElementById('beepSet')
+if (beepSet) {
+  beepSet.checked = beepOn
+  beepSet.onchange = function () {
+    beepOn = beepSet.checked
+    try { localStorage.setItem('lanfile_beep', beepOn ? '1' : '0') } catch (e) { /* 忽略 */ }
+  }
 }
 renderText(tcur.querySelector('.empty') ? '' : tcur.textContent)
 pollText()
@@ -491,7 +532,7 @@ async function putText(req: Request): Promise<Response> {
     const all = new Uint8Array(total)
     let off = 0
     for (const c of chunks) { all.set(c, off); off += c.length }
-    const st = texts.set(new TextDecoder('utf-8').decode(all))
+    const st = texts.setFromPhone(new TextDecoder('utf-8').decode(all))
     return new Response(JSON.stringify(st), {
         status: 200,
         headers: {

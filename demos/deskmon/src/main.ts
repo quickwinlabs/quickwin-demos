@@ -157,7 +157,7 @@ function cursorPos() {
 /** 当前进程 exe 完整路径（原 win.GetModuleFileName 无参版，MAX_PATH 缓冲）；失败 → '' */
 function exePath() {
     const buf = WCHAR.alloc(520)
-    return GetModuleFileName(NULL, buf, 520) > 0 ? WCHAR.decode(buf) : ''
+    return GetModuleFileName(NULL, buf.ptr, 520) > 0 ? WCHAR.decode(buf) : ''
 }
 
 // ── 字段图标：base64 → RT_ICON（ico 跳 6B ICONDIR）→ 内存成像，免外置文件 ──

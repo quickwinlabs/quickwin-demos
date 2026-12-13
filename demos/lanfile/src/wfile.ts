@@ -18,8 +18,8 @@ const INVALID = 0xFFFFFFFF
 /** CreateFile 返回的句柄品牌；ReadFile/WriteFile/SetFilePointer 同号收 */
 type HFile = ReturnType<typeof CreateFile>
 
-const readOut = new PtrArrayBuffer(4)
-const writeOut = new PtrArrayBuffer(4)
+const readOut = new PtrArrayBuffer<"u32">(4)
+const writeOut = new PtrArrayBuffer<"u32">(4)
 
 // 不绑具体品牌：INVALID_HANDLE_VALUE / -1 的判断与句柄种类无关，HFile、HFIND 通用
 function bad(h: number): boolean {
@@ -48,13 +48,13 @@ export function openWrite(path: string): HFile | null {
 
 /** 读至多 len 字节到 buf；返回实际字节数，失败 -1，EOF 0 */
 export function read(h: HFile, buf: PtrArrayBuffer, len: number): number {
-    if (!ReadFile(h, buf, len, readOut, NULL)) return -1
+    if (!ReadFile(h, buf, len, readOut.ptr, NULL)) return -1
     return new DataView(readOut).getUint32(0, true)
 }
 
 /** 写 buf 前 len 字节；返回实际写入数，失败 -1 */
 export function write(h: HFile, buf: PtrArrayBuffer, len: number): number {
-    if (!WriteFile(h, buf, len, writeOut, NULL)) return -1
+    if (!WriteFile(h, buf, len, writeOut.ptr, NULL)) return -1
     return new DataView(writeOut).getUint32(0, true)
 }
 

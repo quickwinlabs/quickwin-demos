@@ -174,7 +174,7 @@ export function removableDrives(): DriveInfo[] {
 /** 当前进程 exe 完整路径；失败 → '' */
 export function exePath(): string {
     const buf = WCHAR.alloc(520)
-    return GetModuleFileName(NULL, buf, 520) > 0 ? WCHAR.decode(buf) : ''
+    return GetModuleFileName(NULL, buf.ptr, 520) > 0 ? WCHAR.decode(buf) : ''
 }
 
 /** SHGetFolderPathW 封装；失败 → '' */
@@ -205,7 +205,7 @@ export function desktopPath(): string {
 /** 临时目录（尾带反斜杠，去尾） */
 export function tempDir(): string {
     const buf = WCHAR.alloc(260)
-    const n = GetTempPath(260, buf)
+    const n = GetTempPath(260, buf.ptr)
     if (n === 0) return ''
     const p = WCHAR.decode(buf).replace(/[\\/]+$/, '')
     return p || 'C:\\Windows\\Temp'

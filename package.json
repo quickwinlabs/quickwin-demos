@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "lean-qr": "^2.7.4",
-    "quickwin": "^3.4.3",
+    "quickwin": "^3.8.1",
     "react": "^19.2.7"
   },
   "devDependencies": {

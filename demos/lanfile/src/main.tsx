@@ -580,7 +580,7 @@ function readEditText(h: HWND): string {
     const cap = GetWindowTextLength(h) + 1
     if (cap <= 1) return ''
     const buf = WCHAR.alloc(cap)
-    GetWindowText(h, buf, cap)
+    GetWindowText(h, buf.ptr, cap)
     return WCHAR.decode(buf)
 }
 
@@ -624,6 +624,8 @@ function TextPane() {
             }
             textRef.current = t
             setText((prev) => (prev === t ? prev : t))
+            // 手机发来的新文字：按配置提示音（与文件上传共用 cfg.beep）
+            if (texts.takeFromPhone() && cfg.beep === 1) MessageBeep(MbFlag.ICONASTERISK)
         })
         return () => {
             texts.onUpdate(null)
@@ -838,7 +840,7 @@ function App({ addrs, initIdx, port, uploadDir, exe }: {
         <CheckBox label='在资源管理器右键菜单中显示' checked={ctx}
                   onChange={(v) => { if (toggleCtx(v)) setCtx(v) }}
                   style={{ height: CTRL_H }} />
-        <CheckBox label='手机传来文件时播放提示音' checked={beep}
+        <CheckBox label='收到手机传来文件/文字时播放提示音' checked={beep}
                   onChange={(v) => { setBeep(v); cfg.beep = v ? 1 : 0; saveCfg(cfg) }}
                   style={{ height: CTRL_H }} />
         <w type="STATIC" text={'防火墙：' + fwText(fw)} style={{ height: 18 }} />

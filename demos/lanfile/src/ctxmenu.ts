@@ -30,7 +30,7 @@ const BASES = [
 /** 当前进程 exe 完整路径；失败 → ''（lib GetModuleFileName + WCHAR 编解码） */
 export function exePath(): string {
     const buf = WCHAR.alloc(520)
-    return GetModuleFileName(NULL, buf, 520) > 0 ? WCHAR.decode(buf) : ''
+    return GetModuleFileName(NULL, buf.ptr, 520) > 0 ? WCHAR.decode(buf) : ''
 }
 
 /** JS 字符串 → UTF-16LE（含结尾 NUL）缓冲，照 deskmon/test_registry */
