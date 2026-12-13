@@ -63,21 +63,24 @@ import {
     CreateMutex, GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, RtlMoveMemory,
 } from 'quickwin/lib/windows/kernel32.js'
 import { GetOpenFileName } from 'quickwin/lib/windows/comdlg32.js'
-import { ShellExecute } from 'quickwin/lib/windows/shell32.js'
-import { OPENFILENAMEW, PAINTSTRUCT, RECT } from 'quickwin/lib/windows/structs.js'
+import { ShellExecute, ShellNotifyIcon } from 'quickwin/lib/windows/shell32.js'
+import { NOTIFYICONDATAW, OPENFILENAMEW, PAINTSTRUCT, RECT } from 'quickwin/lib/windows/structs.js'
+import { loadAppIcon } from 'quickwin/lib/app-icon.js'
 import { createSystemDpiFont, getScaleFactor } from 'quickwin/lib/dpi.js'
 import { allowApp, queryFirewall, type FirewallStatus } from 'quickwin/lib/netfw.js'
 import {
-    BackgroundMode, EditStyle, ErrorCode, MbFlag, MbResult, NetFwProfile, OpenFileNameFlag,
-    RasterOp, ShowWindowCmd, WindowStyle, WmMsg,
+    BackgroundMode, EditStyle, ErrorCode, MbFlag, MbResult, NetFwProfile, NotifyIconCmd,
+    NotifyIconFlag, OpenFileNameFlag, RasterOp, ShowWindowCmd, WindowStyle, WmMsg,
 } from 'quickwin/constants'
 
 // 消费方声明合并：WM_COPYDATA 是 lanfile 特有的单实例转发消息（框架注册表不预填），
-// lParam = COPYDATASTRUCT*（lanfile 当原始指针读）
+// lParam = COPYDATASTRUCT*（lanfile 当原始指针读）。WM_TRAY 是托盘回调消息
+// （WM_USER + 100），lParam 是鼠标消息号（WM_LBUTTONUP 等）。
 declare global {
     interface QuickWinMsgRegistry {
         [WmMsg.COPYDATA]: { wParam: number; lParam: MaybePtr<'COPYDATASTRUCT'> }
         [WmMsg.DROPFILES]: { wParam: number; lParam: number }   // wParam = HDROP
+        [0x464]: { wParam: number; lParam: number }   // WM_TRAY（WM_USER+100），lParam=鼠标消息号
     }
 }
 import * as shares from './shares.js'
@@ -89,11 +92,12 @@ import { makeQr, type QrImage } from './qrcode.js'
 import { setUploadDir as setServerDir, startServer } from './server.js'
 
 const COPYDATA_MAGIC = 0x1A6F1EC   // WM_COPYDATA dwData 自定义魔数（lanfile 的 leet 拼写）
+const WM_TRAY = 0x464              // 托盘图标回调消息（WM_USER 0x400 + 100）；lParam = 鼠标消息号
 
 // ── 布局（基准像素；flex 样式由 reconciler 乘 scaleFactor，GDI 处自己乘 S）──
 const S = getScaleFactor()
 const WIN_W = Math.round(400 * S)
-const WIN_H = Math.round(416 * S)   // 设置页多了一行防火墙 + 一行提示音开关，底部「清除配置与日志」需要留出内边距
+const WIN_H = Math.round(480 * S)   // 设置页多了一行防火墙 + 提示音 + 自动复制 + 托盘开关，底部「清除配置与日志」需要留出内边距
 const PAD = 12
 const GAP = 6
 const CTRL_H = 26
@@ -136,7 +140,10 @@ function log(msg: string) {
 //                          地址已不存在时回落内核路由主卡
 //   { "uploads": "D:\\..\\uploads" } 上传保存目录（缺省=exe 同级 uploads）
 //   { "beep": 0|1 }        手机传来文件时播放提示音（缺省=关）
-type Cfg = { ctx?: number, addr?: string, uploads?: string, beep?: number }
+//   { "autoCopy": 0|1 }    收到手机文字时自动复制到剪贴板（缺省=关）
+//   { "trayMin": 0|1 }     最小化到托盘区（缺省=开）
+type Cfg = { ctx?: number, addr?: string, uploads?: string, beep?: number,
+             autoCopy?: number, trayMin?: number }
 function cfgPath(): string | null {
     const dir = std.getenv('TEMP')
     return dir ? dir.replace(/[\\/]+$/, '') + '\\lanfile.json' : null
@@ -153,6 +160,8 @@ function loadCfg(): Cfg {
         if (typeof v?.addr === 'string') out.addr = v.addr
         if (typeof v?.uploads === 'string') out.uploads = v.uploads
         if (typeof v?.beep === 'number') out.beep = v.beep
+        if (typeof v?.autoCopy === 'number') out.autoCopy = v.autoCopy
+        if (typeof v?.trayMin === 'number') out.trayMin = v.trayMin
         return out
     } catch { return {} }
 }
@@ -384,6 +393,46 @@ function bringToFront(): void {
     SetForegroundWindow(hwndMain)
     for (let i = 0; i < 3; i++) FlashWindow(hwndMain, 1)
     FlashWindow(hwndMain, 0)
+}
+
+// ── 系统托盘：最小化时藏窗进托盘（设置可关，默认开）；点图标恢复 ──
+let trayActive = false        // 已 ADD（避免重复 ADD / 无谓 DELETE）
+let trayIcon: MaybePtr<'HICON'> = NULL   // 托盘 HICON（loadAppIcon 一次）
+function trayAdd(): void {
+    if (trayActive || !hwndMain) return
+    if (!trayIcon) trayIcon = loadAppIcon(16, 16)
+    const nid = NOTIFYICONDATAW.encode({
+        cbSize: NOTIFYICONDATAW.size,
+        hWnd: hwndMain,
+        uID: 1,
+        uFlags: NotifyIconFlag.MESSAGE | NotifyIconFlag.ICON | NotifyIconFlag.TIP,
+        uCallbackMessage: WM_TRAY,
+        hIcon: trayIcon ?? NULL,
+        szTip: 'lanfile 局域网文件互传',
+    })
+    if (ShellNotifyIcon(NotifyIconCmd.ADD, nid.ptr) !== 0) {
+        trayActive = true
+        log('tray: add ok icon=' + String(trayIcon))
+    } else {
+        log('tray: add FAIL icon=' + String(trayIcon))
+    }
+}
+function trayRemove(): void {
+    if (!trayActive || !hwndMain) return
+    const nid = NOTIFYICONDATAW.encode({ cbSize: NOTIFYICONDATAW.size, hWnd: hwndMain, uID: 1 })
+    log('tray: del ' + String(ShellNotifyIcon(NotifyIconCmd.DELETE, nid.ptr)))
+    trayActive = false
+}
+function hideToTray(): void {
+    if (!hwndMain) return
+    trayAdd()                          // 先注册图标：ADD 失败时窗口保持可见，避免「藏了找不到」
+    if (trayActive) ShowWindow(hwndMain, ShowWindowCmd.HIDE)
+}
+function restoreFromTray(): void {
+    if (!hwndMain) return
+    trayRemove()
+    ShowWindow(hwndMain, ShowWindowCmd.RESTORE)
+    SetForegroundWindow(hwndMain)
 }
 
 // ── WM_COPYDATA 接收：lParam → COPYDATASTRUCT → UTF-16 路径 ──
@@ -657,6 +706,8 @@ function App({ addrs, initIdx, port, uploadDir, exe }: {
     const [items, setItems] = useState<string[]>(shareItems)
     const [ctx, setCtx] = useState(ctxOn)
     const [beep, setBeep] = useState(cfg.beep === 1)
+    const [autoCopy, setAutoCopy] = useState(cfg.autoCopy === 1)
+    const [trayMin, setTrayMin] = useState(cfg.trayMin !== 0)
     const [upDir, setUpDir] = useState(uploadDir)
     const [copied, setCopied] = useState(false)
     const [tab, setTab] = useState(0)          // 内层页签：0 文件 / 1 文字
@@ -708,6 +759,15 @@ function App({ addrs, initIdx, port, uploadDir, exe }: {
     const onClearText = (): void => {
         texts.set('')
     }
+    // 手机发来新文字（texts.onPhoneText，页面在文件页签也能感知）：自动切到文字页签，
+    // 并按配置把最新文字写进剪贴板（flyerdesign 建议，默认关）
+    useEffect(() => {
+        texts.onPhoneText(() => {
+            setTab(1)
+            if (cfg.autoCopy === 1) copyText(texts.get().text)
+        })
+        return () => texts.onPhoneText(null)
+    }, [])
     // 防火墙：切到「设置」页时查一次；放行后轮询复查（netsh 在提权进程里异步生效）
     const refreshFw = (): void => {
         try { setFw(queryFirewall(exe)) } catch { setFw(null) }
@@ -834,14 +894,20 @@ function App({ addrs, initIdx, port, uploadDir, exe }: {
       <w type="STATIC"
          ws={WindowStyle.VISIBLE | WindowStyle.CLIPCHILDREN}
          style={{ flexDirection: 'column', padding: PAD, gap: GAP, flexGrow: 1 }}>
-        <w type="STATIC" text='上传保存目录' style={{ height: 18 }} />
+        <w type="STATIC" text='传输文件夹' style={{ height: 18 }} />
         <PathPicker key={upDir} type="folder" value={upDir} onChange={onUpDir}
-                    title='选择上传保存目录' style={{ height: CTRL_H }} />
+                    title='选择传输文件夹' style={{ height: CTRL_H }} />
         <CheckBox label='在资源管理器右键菜单中显示' checked={ctx}
                   onChange={(v) => { if (toggleCtx(v)) setCtx(v) }}
                   style={{ height: CTRL_H }} />
         <CheckBox label='收到手机传来文件/文字时播放提示音' checked={beep}
                   onChange={(v) => { setBeep(v); cfg.beep = v ? 1 : 0; saveCfg(cfg) }}
+                  style={{ height: CTRL_H }} />
+        <CheckBox label='收到手机文字时自动复制到剪贴板' checked={autoCopy}
+                  onChange={(v) => { setAutoCopy(v); cfg.autoCopy = v ? 1 : 0; saveCfg(cfg) }}
+                  style={{ height: CTRL_H }} />
+        <CheckBox label='最小化到托盘区' checked={trayMin}
+                  onChange={(v) => { setTrayMin(v); cfg.trayMin = v ? 1 : 0; saveCfg(cfg) }}
                   style={{ height: CTRL_H }} />
         <w type="STATIC" text={'防火墙：' + fwText(fw)} style={{ height: 18 }} />
         <w type="STATIC"
@@ -917,8 +983,23 @@ function onRootMsg(e: WEvent): number | void {
         return 0
     }
     if (e.msg === WmMsg.CLOSE) {
+        trayRemove()          // 退出前清托盘图标，防残留
         PostQuitMessage(0)
         return 0
+    }
+    if (e.msg === WM_TRAY) {
+        // lParam = 托盘里鼠标消息号（WM_LBUTTONUP 等）；左/右键抬起或双击 → 恢复窗口
+        if (e.lParam === WmMsg.LBUTTONUP || e.lParam === WmMsg.LBUTTONDBLCLK
+            || e.lParam === WmMsg.RBUTTONUP) {
+            restoreFromTray()
+        }
+        return 0
+    }
+    if (e.msg === WmMsg.SIZE) {
+        // 最小化（SIZE_MINIMIZED=1）且开启托盘 → 藏窗进托盘；其余尺寸变化交默认
+        // 类过程（react-qw forceFlexLayout），故这里返回 undefined
+        if (e.wParam === 1 && cfg.trayMin !== 0) hideToTray()
+        return
     }
     // SIZE → react-qw forceFlexLayout；DESTROY → react-qw 清 rootMap
 }

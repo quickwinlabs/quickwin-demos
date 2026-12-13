@@ -11,11 +11,17 @@ export interface TextState {
 
 let cur: TextState = { text: '', ts: 0 }
 let onChange: (() => void) | null = null
+let onPhoneFn: (() => void) | null = null   // 手机发来新文字（PUT /t）时通知：App 层据此切文字页签/自动复制
 let lastFromPhone = false   // 最近一次 set 是否来自手机（PUT /t）；UI 据此区分"收到手机文字"
 
 /** UI 注册刷新回调（传 null 注销）；文字变化后调用 */
 export function onUpdate(fn: (() => void) | null): void {
     onChange = fn
+}
+
+/** App 注册"手机发来文字"回调（传 null 注销）；与 onUpdate 独立，页面未挂载时也能感知 */
+export function onPhoneText(fn: (() => void) | null): void {
+    onPhoneFn = fn
 }
 
 export function get(): TextState {
@@ -36,7 +42,9 @@ export function set(text: string): TextState {
 export function setFromPhone(text: string): TextState {
     if (text === cur.text) return cur
     lastFromPhone = true
-    return set(text)
+    const r = set(text)
+    if (onPhoneFn) onPhoneFn()
+    return r
 }
 
 /** 读并清除"最近一次来自手机"标记（onUpdate 回显时判断；本地编辑 set 不设标记） */
