@@ -27,6 +27,14 @@ export function setUploadDir(dir: string): void {
     wfile.mkdirs(uploadDir)
 }
 
+// 传输密码（空=不加密）：电脑端设置页注入；手机页未输对前功能被禁用。
+// 局域网明文传递（与 URL 同级别），仅防误收/他人蹭传，非加密。
+let pw = ''
+export function setPw(p: string): void { pw = p }
+// 密码经 URL query 传递（?pw=xxx）：fetch 与原生 <a> 下载统一都能带
+function pwOk(u: URL): boolean { return pw === '' || u.searchParams.get('pw') === pw }
+function forbidden(): Response { return new Response('forbidden', { status: 403 }) }
+
 // ── 小工具 ──
 
 function fmtSize(n: number): string {
@@ -111,6 +119,7 @@ li input[type=checkbox]{margin-right:4px;vertical-align:middle}
 .tbox{white-space:pre-wrap;word-break:break-word;background:#f7f7f8;border:1px solid #eee;border-radius:8px;padding:10px;min-height:40px;max-height:180px;overflow:auto;font-size:14px;line-height:1.5}
 .tbox .empty{padding:0;text-align:left}
 textarea{width:100%;box-sizing:border-box;margin:8px 0 0;padding:8px;border:1px solid #ccc;border-radius:8px;font:inherit;resize:vertical}
+#pwinput{width:100%;box-sizing:border-box;padding:8px;border:1px solid #ccc;border-radius:8px;font:inherit}
 .set{display:flex;align-items:center;gap:8px;font-size:14px;color:#333;cursor:pointer}
 .set input[type=checkbox]{width:16px;height:16px;accent-color:#2563eb}
 </style>
@@ -118,7 +127,14 @@ textarea{width:100%;box-sizing:border-box;margin:8px 0 0;padding:8px;border:1px 
 <body>
 <h2>lanfile</h2>
 <p class="sub">同一 Wi-Fi 内的文件直传 · 不经外网</p>
-<div class="card">
+<div class="card" id="pwcard" style="display:none">
+  <b>请输入传输密码</b>
+  <p class="hint">电脑端已设置传输密码，输入正确后才能互传</p>
+  <input type="password" id="pwinput" placeholder="传输密码">
+  <button id="pwbtn">验证</button>
+  <div id="pwstatus"></div>
+</div>
+<div class="card fcard">
   <b>文字同步</b>
   <p class="hint">电脑端「文字」实时同步（只保留最新一条）</p>
   <div id="tcur" class="tbox">${textBody}</div>
@@ -127,7 +143,7 @@ textarea{width:100%;box-sizing:border-box;margin:8px 0 0;padding:8px;border:1px 
   <button id="tgo">传输文件</button>
   <div id="tstatus"></div>
 </div>
-<div class="card">
+<div class="card fcard">
   <b>传输文件</b>
   <p class="hint">选择一个或多个文件；部分机型支持选择文件夹</p>
   <input type="file" id="fpick" multiple>
@@ -137,7 +153,7 @@ textarea{width:100%;box-sizing:border-box;margin:8px 0 0;padding:8px;border:1px 
   <button id="send" disabled>开始上传</button>
   <div id="status"></div>
 </div>
-<div class="card">
+<div class="card fcard">
   <b>接收文件</b>
   <div id="files">${listFragment()}</div>
 </div>
@@ -145,6 +161,10 @@ textarea{width:100%;box-sizing:border-box;margin:8px 0 0;padding:8px;border:1px 
   <label class="set"><input type="checkbox" id="beepSet"> 当收到文字/文件时播放提示声</label>
 </div>
 <script>
+var NEED_PW = ${pw ? '1' : '0'}   // 电脑端设置了传输密码
+var Pw = ''
+try { Pw = localStorage.getItem('lanfile_pw') || '' } catch (e) { Pw = '' }
+function withPw(u) { return Pw ? u + (u.indexOf('?') >= 0 ? '&' : '?') + 'pw=' + encodeURIComponent(Pw) : u }
 var fp = document.getElementById('fpick')
 var dp = document.getElementById('dpick')
 var btn = document.getElementById('send')
@@ -176,7 +196,7 @@ btn.onclick = function () {
     var f = queue[i]
     st.textContent = '上传中 (' + (i + 1) + '/' + queue.length + ')：' + f.name
     var rel = (f.webkitRelativePath && f.webkitRelativePath) || f.name
-    fetch('up?name=' + encodeURIComponent(rel), { method: 'PUT', body: f })
+    fetch(withPw('up?name=' + encodeURIComponent(rel)), { method: 'PUT', body: f })
       .then(function (r) { if (!r.ok) fail++; i++; next() })
       .catch(function () { fail++; i++; next() })
   }
@@ -210,11 +230,11 @@ function dlFile(a) {
   var size = parseInt(a.getAttribute('data-size') || '0', 10) || 0
   if (size > DL_FETCH_MAX) {
     var d = document.createElement('a')
-    d.href = a.href; d.download = rel
+    d.href = withPw(a.href); d.download = rel
     document.body.appendChild(d); d.click(); d.remove()
     return
   }
-  fetch(a.href)
+  fetch(withPw(a.href))
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob() })
     .then(function (blob) {
       var url = URL.createObjectURL(blob)
@@ -289,7 +309,7 @@ function applyText(j) {
 }
 function pollText() {
   if (document.hidden) return
-  fetch('t?since=' + tts, { cache: 'no-store' })
+  fetch(withPw('t?since=' + tts), { cache: 'no-store' })
     .then(function (r) { return r.status === 204 ? null : r.json() })
     .then(function (j) { if (j) { applyText(j); beepIfOn() } })
     .catch(function () { /* 网络抖动忽略 */ })
@@ -298,13 +318,13 @@ function pollText() {
 var lv = ${shares.version()}
 function pollList() {
   if (document.hidden) return
-  fetch('v', { cache: 'no-store' })
+  fetch(withPw('v'), { cache: 'no-store' })
     .then(function (r) { return r.json() })
     .then(function (j) {
       if (j.v === lv) return
       lv = j.v
       beepIfOn()   // 电脑端新传文件：列表刷新时提示（不再等点「下载选中」）
-      return fetch('list', { cache: 'no-store' })
+      return fetch(withPw('list'), { cache: 'no-store' })
         .then(function (r) { return r.text() })
         .then(function (h) {
           document.getElementById('files').innerHTML = h
@@ -318,7 +338,7 @@ tgo.onclick = function () {
   if (!v) { tstatus.textContent = '先输入文字'; return }
   tgo.disabled = true
   tstatus.textContent = '发送中…'
-  fetch('t', { method: 'PUT', body: v })
+  fetch(withPw('t'), { method: 'PUT', body: v })
     .then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status)
       return r.json()
@@ -364,15 +384,53 @@ if (beepSet) {
     try { localStorage.setItem('lanfile_beep', beepOn ? '1' : '0') } catch (e) { /* 忽略 */ }
   }
 }
-renderText(tcur.querySelector('.empty') ? '' : tcur.textContent)
-pollText()
-pollList()
-setInterval(pollText, 2000)
-setInterval(pollList, 3000)
-document.addEventListener('visibilitychange', function () {
-  if (document.hidden) return
+// 传输密码解锁：未设密码直接启用；设了密码则验证通过才启动轮询（功能卡片默认隐藏）
+var pwcard = document.getElementById('pwcard')
+var pwinput = document.getElementById('pwinput')
+var pwbtn = document.getElementById('pwbtn')
+var pwstatus = document.getElementById('pwstatus')
+var polling = false
+function startPolling() {
+  if (polling) return
+  polling = true
+  renderText(tcur.querySelector('.empty') ? '' : tcur.textContent)
   pollText()
   pollList()
+  setInterval(pollText, 2000)
+  setInterval(pollList, 3000)
+}
+function unlock() {
+  pwcard.style.display = 'none'
+  document.querySelectorAll('.fcard').forEach(function (c) { c.style.display = '' })
+  startPolling()
+}
+if (NEED_PW) {
+  pwcard.style.display = ''
+  document.querySelectorAll('.fcard').forEach(function (c) { c.style.display = 'none' })
+  pwinput.focus()
+  pwbtn.onclick = function () {
+    var v = pwinput.value
+    if (!v) { pwstatus.textContent = '请输入密码'; return }
+    fetch('/pw?pw=' + encodeURIComponent(v))
+      .then(function (r) { return r.json() })
+      .then(function (j) {
+        if (j.ok) { Pw = v; try { localStorage.setItem('lanfile_pw', v) } catch (e) {} ; pwstatus.textContent = '密码正确，可以互传啦'; unlock() }
+        else { pwstatus.textContent = '密码错误，请重新输入' }
+      })
+      .catch(function () { pwstatus.textContent = '验证失败，请重试' })
+  }
+  if (Pw) {   // 之前在本机验证过：直接尝试解锁
+    fetch('/pw?pw=' + encodeURIComponent(Pw))
+      .then(function (r) { return r.json() })
+      .then(function (j) { if (j.ok) unlock() })
+      .catch(function () {})
+  }
+} else {
+  startPolling()
+}
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) return
+  if (polling) { pollText(); pollList() }
 })
 </script>
 </body>
@@ -553,8 +611,19 @@ export function buildHandler(): ServerHandler {
             const path = u.pathname
             if (req.method === 'GET' || req.method === 'HEAD') {
                 if (path === '/' || path === '') return listHtml()
+                // 密码验证：手机页输入密码后请求，返回 {ok}；未设密码恒 ok
+                if (path === '/pw') {
+                    const ok = pw === '' || u.searchParams.get('pw') === pw
+                    return new Response(JSON.stringify({ ok }), {
+                        headers: {
+                            'Content-Type': 'application/json; charset=utf-8',
+                            'Cache-Control': 'no-store',
+                        },
+                    })
+                }
                 // 手机端轮询：版本号 + 列表片段（只换列表区，不整页刷新以免丢输入）
                 if (path === '/v') {
+                    if (!pwOk(u)) return forbidden()
                     return new Response(JSON.stringify({ v: shares.version() }), {
                         headers: {
                             'Content-Type': 'application/json; charset=utf-8',
@@ -563,6 +632,7 @@ export function buildHandler(): ServerHandler {
                     })
                 }
                 if (path === '/list') {
+                    if (!pwOk(u)) return forbidden()
                     return new Response(listFragment(), {
                         headers: {
                             'Content-Type': 'text/html; charset=utf-8',
@@ -571,6 +641,7 @@ export function buildHandler(): ServerHandler {
                     })
                 }
                 if (path === '/t') {
+                    if (!pwOk(u)) return forbidden()
                     const since = u.searchParams.get('since')
                     if (since !== null && Number(since) === texts.get().ts) {
                         return new Response(null, {
@@ -581,13 +652,18 @@ export function buildHandler(): ServerHandler {
                     return textResponse()
                 }
                 const m = /^\/f\/(\d+)$/.exec(path)
-                if (m) return download(parseInt(m[1], 10),
-                    req.headers.get('range'), req.method === 'HEAD')
+                if (m) {
+                    if (!pwOk(u)) return forbidden()
+                    return download(parseInt(m[1], 10),
+                        req.headers.get('range'), req.method === 'HEAD')
+                }
             }
             if (req.method === 'PUT' && (path === '/up' || path === '/up/')) {
+                if (!pwOk(u)) return forbidden()
                 return await upload(u.searchParams.get('name'), req)
             }
             if (req.method === 'PUT' && path === '/t') {
+                if (!pwOk(u)) return forbidden()
                 return await putText(req)
             }
             return new Response('not found', { status: 404 })

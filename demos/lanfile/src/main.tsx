@@ -48,7 +48,7 @@ import { bind, WCHAR } from 'quickwin/lib/ffi/bind.js'
 import { struct } from 'quickwin/lib/ffi/struct.js'
 import { NULL, PtrArrayBuffer, type MaybePtr, type Ptr } from 'quickwin/lib/ffi/ctype.js'
 import type { WEvent } from 'quickwin/lib/msg-registry.js'
-import { Button, CheckBox, ComboBox, Link, ListBox, PathPicker, Tab, createRoot } from 'quickwin/lib/react-qw/index.js'
+import { Button, CheckBox, ComboBox, Input, Link, ListBox, PathPicker, Tab, createRoot } from 'quickwin/lib/react-qw/index.js'
 import {
     BeginPaint, CloseClipboard, EmptyClipboard, EndPaint, FillRect, FindWindow,
     GetClientRect, GetClipboardData, GetWindowText, GetWindowTextLength,
@@ -90,7 +90,7 @@ import * as recv from './recv.js'
 import * as netif from './netif.js'
 import * as ctxmenu from './ctxmenu.js'
 import { makeQr, type QrImage } from './qrcode.js'
-import { setUploadDir as setServerDir, startServer } from './server.js'
+import { setPw, setUploadDir as setServerDir, startServer } from './server.js'
 
 const COPYDATA_MAGIC = 0x1A6F1EC   // WM_COPYDATA dwData 自定义魔数（lanfile 的 leet 拼写）
 const WM_TRAY = 0x464              // 托盘图标回调消息（WM_USER 0x400 + 100）；lParam = 鼠标消息号
@@ -98,7 +98,7 @@ const WM_TRAY = 0x464              // 托盘图标回调消息（WM_USER 0x400 +
 // ── 布局（基准像素；flex 样式由 reconciler 乘 scaleFactor，GDI 处自己乘 S）──
 const S = getScaleFactor()
 const WIN_W = 480   // 横屏：宽 > 高，贴近桌面屏幕比例；右侧文件列表更宽（左 QR 176 固定）
-const WIN_H = 400   // 设置页多了一行防火墙 + 提示音 + 自动复制 + 托盘开关，底部「清除配置与日志」需要留出内边距
+const WIN_H = 460   // 设置页含「设置传输密码」+ 密码框共 12 项，需容纳到「诊断日志」「关于」完整可见
 const PAD = 12
 const GAP = 6
 const CTRL_H = 26
@@ -144,7 +144,7 @@ function log(msg: string) {
 //   { "autoCopy": 0|1 }    收到手机文字时自动复制到剪贴板（缺省=关）
 //   { "trayMin": 0|1 }     最小化到托盘区（缺省=开）
 type Cfg = { ctx?: number, addr?: string, uploads?: string, beep?: number,
-             autoCopy?: number, trayMin?: number }
+             autoCopy?: number, trayMin?: number, pw?: string }
 function cfgPath(): string | null {
     const dir = std.getenv('TEMP')
     return dir ? dir.replace(/[\\/]+$/, '') + '\\lanfile.json' : null
@@ -163,6 +163,7 @@ function loadCfg(): Cfg {
         if (typeof v?.beep === 'number') out.beep = v.beep
         if (typeof v?.autoCopy === 'number') out.autoCopy = v.autoCopy
         if (typeof v?.trayMin === 'number') out.trayMin = v.trayMin
+        if (typeof v?.pw === 'string') out.pw = v.pw
         return out
     } catch { return {} }
 }
@@ -708,6 +709,8 @@ function App({ addrs, initIdx, port, uploadDir, exe }: {
     const [beep, setBeep] = useState(cfg.beep === 1)
     const [autoCopy, setAutoCopy] = useState(cfg.autoCopy === 1)
     const [trayMin, setTrayMin] = useState(cfg.trayMin !== 0)
+    const [pwOn, setPwOn] = useState(!!cfg.pw)
+    const [pwText, setPwText] = useState(cfg.pw ?? '')
     const [upDir, setUpDir] = useState(uploadDir)
     const [copied, setCopied] = useState(false)
     const [tab, setTab] = useState(0)          // 内层页签：0 文件 / 1 文字
@@ -909,6 +912,20 @@ function App({ addrs, initIdx, port, uploadDir, exe }: {
         <CheckBox label='最小化到托盘区' checked={trayMin}
                   onChange={(v) => { setTrayMin(v); cfg.trayMin = v ? 1 : 0; saveCfg(cfg) }}
                   style={{ height: CTRL_H }} />
+        <CheckBox label='设置传输密码' checked={pwOn}
+                  onChange={(v) => { setPwOn(v); if (!v) { cfg.pw = ''; saveCfg(cfg); setPw('') } }}
+                  style={{ height: CTRL_H }} />
+        {pwOn && (
+          <w type="STATIC"
+             ws={WindowStyle.VISIBLE | WindowStyle.CLIPCHILDREN}
+             style={{ flexDirection: 'row', gap: GAP, height: CTRL_H, alignItems: 'center' }}>
+            <w type="STATIC" text='密码' style={{ height: CTRL_H }} />
+            <Input value={pwText}
+                   onChange={(v) => { setPwText(v); cfg.pw = v; saveCfg(cfg); setPw(v) }}
+                   placeholder='互传密码' password
+                   style={{ flexGrow: 1, height: CTRL_H }} />
+          </w>
+        )}
         <w type="STATIC" text={'防火墙：' + fwText(fw)} style={{ height: 18 }} />
         <w type="STATIC"
            ws={WindowStyle.VISIBLE | WindowStyle.CLIPCHILDREN}
@@ -1034,6 +1051,7 @@ function main(): void {
         ? cfg.uploads
         : exe.slice(0, exe.lastIndexOf('\\')) + '\\uploads'
     setServerDir(uploadAbs)
+    setPw(cfg.pw ?? '')
     ctxOn = cfg.ctx !== 0          // 右键菜单默认开；注册表与勾选框一起反映
     ctxmenu.setEnabled(ctxOn)
 
