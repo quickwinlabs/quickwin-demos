@@ -200,7 +200,9 @@ btn.onclick = function () {
       .then(function (r) { if (!r.ok) fail++; i++; next() })
       .catch(function () { fail++; i++; next() })
   }
-  next()
+  // 新批次开始：清掉上一批手机上传的列表条目（磁盘文件不动），再逐个上传
+  fetch(withPw('/batch'), { method: 'POST', body: ' ' }).then(function () { next() })
+    .catch(function () { next() })   // /batch 失败不阻塞上传
 }
 // 接收提示音：收到文字/文件时「叮」一声（Web Audio，1 秒合并）。
 // 由「当收到文字/文件时播放提示声」开关控制（默认关，存 localStorage）。
@@ -553,7 +555,7 @@ async function upload(name: string | null, req: Request): Promise<Response> {
     }
     wfile.close(fd)
     recv.notifyUpload(rel)   // 桌面侧据此按配置提示（默认关闭）
-    shares.addPath(abs)      // 收进的文件也入共享列表：另一台手机可经电脑中继下载
+    shares.addPath(abs, true)   // 收进的文件入共享列表（手机批次）：另一台手机可经电脑中继下载
     return new Response('ok', { status: 201 })
 }
 
@@ -665,6 +667,11 @@ export function buildHandler(): ServerHandler {
             if (req.method === 'PUT' && path === '/t') {
                 if (!pwOk(u)) return forbidden()
                 return await putText(req)
+            }
+            if (req.method === 'POST' && path === '/batch') {
+                if (!pwOk(u)) return forbidden()
+                shares.clearPhone()   // 新手机上传批次开始：清掉上一批（磁盘文件不动）
+                return new Response('ok', { status: 200 })
             }
             return new Response('not found', { status: 404 })
         } catch (e) {

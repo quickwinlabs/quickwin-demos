@@ -10,6 +10,7 @@ export interface ShareEntry {
     abs: string     // 磁盘绝对路径（反斜杠规范）
     rel: string     // 列表/下载展示名（含文件夹前缀）
     size: number
+    fromPhone: boolean   // 手机上传批次条目：/batch 新批次时整批替换（磁盘文件不动）
 }
 
 const MAX_FILES = 5000
@@ -35,7 +36,7 @@ function norm(abs: string): string {
 }
 
 /** 已存在同路径（或互为前缀的重复文件夹）时跳过；返回新增条数 */
-export function addPath(abs: string): number {
+export function addPath(abs: string, fromPhone = false): number {
     const p = norm(abs)
     if (!p) return 0
     const st = wfile.stat(p)
@@ -43,30 +44,30 @@ export function addPath(abs: string): number {
     if (entries.some((e) => e.abs === p)) return 0
     let added = 0
     if (st.isDir) {
-        added = walkDir(p, '', 0)
+        added = walkDir(p, '', 0, fromPhone)
     } else {
-        if (push(p, p.slice(p.lastIndexOf('\\') + 1), st.size)) added = 1
+        if (push(p, p.slice(p.lastIndexOf('\\') + 1), st.size, fromPhone)) added = 1
     }
     if (added > 0 && onChange) { ver++; onChange() }
     return added
 }
 
-function push(abs: string, rel: string, size: number): boolean {
+function push(abs: string, rel: string, size: number, fromPhone: boolean): boolean {
     if (entries.length >= MAX_FILES) return false
-    entries.push({ id: nextId++, abs, rel, size })
+    entries.push({ id: nextId++, abs, rel, size, fromPhone })
     return true
 }
 
-function walkDir(dir: string, prefix: string, depth: number): number {
+function walkDir(dir: string, prefix: string, depth: number, fromPhone: boolean): number {
     if (depth > MAX_DEPTH) return 0
     let added = 0
     for (const it of wfile.listDir(dir)) {
         const abs = dir + '\\' + it.name
         const rel = prefix ? prefix + '\\' + it.name : it.name
         if (it.isDir) {
-            added += walkDir(abs, rel, depth + 1)
+            added += walkDir(abs, rel, depth + 1, fromPhone)
         } else {
-            if (push(abs, rel, it.size)) added++
+            if (push(abs, rel, it.size, fromPhone)) added++
         }
         if (entries.length >= MAX_FILES) break
     }
@@ -80,6 +81,15 @@ export function clear(): void {
     nextId = 1
     ver++
     if (onChange) onChange()
+}
+
+/** 移除所有手机上传批次条目（磁盘文件不动）；新批次开始前调用，电脑手动条目保留 */
+export function clearPhone(): void {
+    let removed = 0
+    for (let i = entries.length - 1; i >= 0; i--) {
+        if (entries[i].fromPhone) { entries.splice(i, 1); removed++ }
+    }
+    if (removed > 0) { ver++; if (onChange) onChange() }
 }
 
 export function all(): readonly ShareEntry[] {
