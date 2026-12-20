@@ -28,7 +28,7 @@
 //    网卡存地址不存下标——GetAdaptersInfo 枚举顺序不跨重启稳定（VPN 接入/网卡增删
 //    会让下标指向另一张卡），存地址自愈合，地址已不存在时回落内核路由主卡。
 //
-// DPI：布局全用基准像素（400×360 体系）——react-qw 的 flex 定位与控件创建统一乘
+// DPI：布局全用基准像素（480×400 体系）——react-qw 的 flex 定位与控件创建统一乘
 // scaleFactor；窗口尺寸（CreateWindow）与 GDI 绘制自己乘 S。不做 WM_DPICHANGED 跨屏
 // 动态（跨屏拖动罕见，重启自适应）。
 //
@@ -84,6 +84,7 @@ declare global {
     }
 }
 import * as shares from './shares.js'
+import * as wfile from './wfile.js'
 import * as texts from './texts.js'
 import * as recv from './recv.js'
 import * as netif from './netif.js'
@@ -96,8 +97,8 @@ const WM_TRAY = 0x464              // 托盘图标回调消息（WM_USER 0x400 +
 
 // ── 布局（基准像素；flex 样式由 reconciler 乘 scaleFactor，GDI 处自己乘 S）──
 const S = getScaleFactor()
-const WIN_W = Math.round(400 * S)
-const WIN_H = Math.round(480 * S)   // 设置页多了一行防火墙 + 提示音 + 自动复制 + 托盘开关，底部「清除配置与日志」需要留出内边距
+const WIN_W = 480   // 横屏：宽 > 高，贴近桌面屏幕比例；右侧文件列表更宽（左 QR 176 固定）
+const WIN_H = 400   // 设置页多了一行防火墙 + 提示音 + 自动复制 + 托盘开关，底部「清除配置与日志」需要留出内边距
 const PAD = 12
 const GAP = 6
 const CTRL_H = 26
@@ -491,8 +492,7 @@ function clearShared(): void {
 // 打开所在文件夹并选中文件；文件不存在时 /select 会退到用户目录，改为直接打开父目录
 function openInFolder(p: string | null): void {
     if (!p) return
-    const [, err] = os.stat(p)
-    if (err !== 0) {
+    if (wfile.stat(p) === null) {
         ShellExecute(hwndMain ?? NULL, 'open', p.replace(/[\\/][^\\/]+$/, ''), NULL, NULL, 1)
         return
     }
@@ -506,7 +506,7 @@ function clearFiles(): void {
     if (r !== MbResult.YES) return
     for (const p of [cfgPath(), logPath()]) {
         if (!p) continue
-        try { os.remove(p) } catch { /* 文件不存在则忽略 */ }
+        wfile.removeFile(p)
     }
     MessageBox(hwndMain ?? NULL, '已清除。重启 lanfile 后生效。',
         'lanfile', MbFlag.OK | MbFlag.ICONINFORMATION)
@@ -1025,7 +1025,7 @@ function main(): void {
     // 2. 窗口（消息循环集成在 os 事件循环；gui 无独立 pump 调用）
     // CLIPCHILDREN：父窗自绘时不往子控件区域画（否则整块 FillRect 会盖住控件）
     const root = createRoot({ text: 'lanfile', ws: WindowStyle.CLIPCHILDREN,
-        width: WIN_W / S, height: WIN_H / S, onEvent: onRootMsg })
+        width: WIN_W, height: WIN_H, onEvent: onRootMsg })
     hwndMain = root.hwnd
     DragAcceptFiles(hwndMain, 1)        // 接受文件拖拽到窗口
     const exe = ctxmenu.exePath()
