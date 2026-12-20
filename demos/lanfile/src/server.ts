@@ -59,7 +59,7 @@ function sanitizeRel(raw: string): string {
 
 // ── 列表页 ──
 
-/** 「从电脑接收」卡片内容：首屏渲染与 /list 轮询共用 */
+/** 「接收文件」卡片内容：首屏渲染与 /list 轮询共用 */
 function listFragment(): string {
     const items = shares.all()
     const lis = items.map((e) =>
@@ -69,7 +69,7 @@ function listFragment(): string {
         + esc(e.rel) + '</a><span>' + fmtSize(e.size) + '</span></li>'
     ).join('')
     if (items.length === 0) {
-        return '<p class="empty">电脑端还没有共享文件——但你现在就可以往下面传。</p>'
+        return '<p class="empty">暂无文件，传输后自动刷新</p>'
     }
     return '<div class="dlbar"><label><input type="checkbox" id="selall">全选</label>'
         + '<button id="dlsel" disabled>下载选中</button></div>'
@@ -120,16 +120,16 @@ textarea{width:100%;box-sizing:border-box;margin:8px 0 0;padding:8px;border:1px 
 <p class="sub">同一 Wi-Fi 内的文件直传 · 不经外网</p>
 <div class="card">
   <b>文字同步</b>
-  <p class="hint">电脑端「文字」页签里的内容，这里实时同步（只保留最新一条）</p>
+  <p class="hint">电脑端「文字」实时同步（只保留最新一条）</p>
   <div id="tcur" class="tbox">${textBody}</div>
   <button id="tcopy"${curText ? '' : ' disabled'}>复制</button>
   <textarea id="tsend" rows="3" maxlength="60000" placeholder="输入要发送到电脑的文字"></textarea>
-  <button id="tgo">发送到电脑</button>
+  <button id="tgo">传输文件</button>
   <div id="tstatus"></div>
 </div>
 <div class="card">
-  <b>发送到电脑</b>
-  <p class="hint">选择一个或多个文件；安卓也可整文件夹</p>
+  <b>传输文件</b>
+  <p class="hint">选择一个或多个文件；部分机型支持选择文件夹</p>
   <input type="file" id="fpick" multiple>
   <input type="file" id="dpick" webkitdirectory multiple>
   <button id="pick" class="big">选择文件（可多选）</button>
@@ -138,7 +138,7 @@ textarea{width:100%;box-sizing:border-box;margin:8px 0 0;padding:8px;border:1px 
   <div id="status"></div>
 </div>
 <div class="card">
-  <b>从电脑接收</b>
+  <b>接收文件</b>
   <div id="files">${listFragment()}</div>
 </div>
 <div class="card">
@@ -303,6 +303,7 @@ function pollList() {
     .then(function (j) {
       if (j.v === lv) return
       lv = j.v
+      beepIfOn()   // 电脑端新传文件：列表刷新时提示（不再等点「下载选中」）
       return fetch('list', { cache: 'no-store' })
         .then(function (r) { return r.text() })
         .then(function (h) {
@@ -494,6 +495,7 @@ async function upload(name: string | null, req: Request): Promise<Response> {
     }
     wfile.close(fd)
     recv.notifyUpload(rel)   // 桌面侧据此按配置提示（默认关闭）
+    shares.addPath(abs)      // 收进的文件也入共享列表：另一台手机可经电脑中继下载
     return new Response('ok', { status: 201 })
 }
 

@@ -316,7 +316,7 @@ function paintQr(hwnd: HWND, d: QrDraw | null): void {
         if (hFont) SelectObject(hdc, hFont)
         SetBkMode(hdc, BackgroundMode.TRANSPARENT)
         SetTextColor(hdc, 0x00555555)
-        const tip = d ? '手机扫码或输入地址' : '二维码生成失败，请用手机输入地址'
+        const tip = d ? '扫码或输入URL网址，开始互传……' : '二维码生成失败，请用手机输入地址'
         TextOut(hdc, Math.round(TIP_X * S), h - TIP_H * S + Math.round(TIP_DY * S), tip, tip.length)
     } catch (e) {
         log('qr paint err: ' + e)
