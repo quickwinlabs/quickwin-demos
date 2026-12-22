@@ -271,12 +271,15 @@ function bindList() {
     refreshSel()
   }
   dlSel.onclick = function () {
+    // 批量下载用原生 <a download> 逐个同步 click（手机 Chrome 上 blob 下载不可靠：
+    // fetch 化会丢文件/只下部分；原生 <a> 的 download 属性生效、浏览器逐个放行，能全部下载）
     boxes.filter(function (b) { return b.checked }).forEach(function (b) {
       var a = document.createElement('a')
-      a.href = '/f/' + b.getAttribute('data-id')
-      a.setAttribute('data-rel', b.getAttribute('data-rel') || '')
-      a.setAttribute('data-size', b.getAttribute('data-size') || '0')
-      dlFile(a)
+      a.href = withPw('/f/' + b.getAttribute('data-id'))
+      a.download = b.getAttribute('data-rel') || ''
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
     })
   }
   refreshSel()
