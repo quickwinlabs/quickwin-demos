@@ -149,7 +149,14 @@ for (const d of demos) {
     mkdirSync(outDir, { recursive: true })
     const pageSrc = join(DEMOS_DIR, d, 'page.html')
     if (existsSync(pageSrc)) {
-        copyFileSync(pageSrc, join(outDir, 'index.html'))
+        const outIdx = join(outDir, 'index.html')
+        // pages/<name>/index.html（如 lanfile 的重定向占位）优先：cpSync(pages) 已落，
+        // 不让 demos/<name>/page.html 把它盖回去（否则重定向失效）
+        if (existsSync(outIdx)) {
+            console.log(`  keep ${outIdx}（来自 pages/，跳过 demos/${d}/page.html）`)
+        } else {
+            copyFileSync(pageSrc, outIdx)
+        }
     } else {
         console.warn(`  skip ${pageSrc} (missing)`)
     }
